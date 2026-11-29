@@ -1,4 +1,6 @@
 ---
 # Local port for Claude Code Hooks
 claude_code_hooks_port: 27461
+# Timeout of the request hook permission, in seconds: above the permission_timeout (30 s) and service_timeout (35 s)
+claude_code_hooks_timeout: 40
 ...

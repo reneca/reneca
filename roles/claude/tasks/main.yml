@@ -67,6 +67,7 @@
       otel_host_name: "{{ ansible_facts['hostname'] }}"
       hooks_url: >-
         {{ ('http://127.0.0.1:' ~ claude_code_hooks_port ~ '/claude') if has_streamdeck | default(false) else '' }}
+      hooks_timeout: "{{ claude_code_hooks_timeout }}"
       model: "{{ claude_code.model | default(claude_code_default_sonnet_model, true) }}"
       opus_model: "{{ claude_code.opus_model | default(claude_code_default_opus_model, true) }}"
       sonnet_model: "{{ claude_code.sonnet_model | default(claude_code_default_sonnet_model, true) }}"

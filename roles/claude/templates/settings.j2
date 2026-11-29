@@ -7,6 +7,7 @@
 {% set haiku_model = claude_code.haiku_model | default(model, true) %}
 {% set otel_endpoint = claude_code.otel_endpoint | default('', true) %}
 {% set hooks_url = claude_code.hooks_url | default('', true) %}
+{% set hooks_timeout = claude_code.hooks_timeout | default(40, true) | int %}
 {
 {% if api_key_helper != '' and base_url != '' %}
   "apiKeyHelper": {{ api_key_helper | to_json }},
@@ -123,9 +124,7 @@
   },
 {% if hooks_url != '' %}
   "hooks": {
-{% for event in ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'Stop', 'StopFailure', 'SessionEnd'] %}
-    {{ event | to_json }}: [{ "hooks": [{ "type": "http", "url": {{ hooks_url | to_json }}, "timeout": 2 }] }]{{ ',' if not loop.last }}
-{% endfor %}
+    "PermissionRequest": [{ "hooks": [{ "type": "http", "url": {{ hooks_url | to_json }}, "timeout": {{ hooks_timeout }} }] }]
   },
 {% endif %}
   "enabledPlugins": {

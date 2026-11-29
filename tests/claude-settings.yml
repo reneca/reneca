@@ -209,14 +209,9 @@
               assert 'CLAUDE_CODE_ENABLE_TELEMETRY' not in settings['env']
               assert 'hooks' not in settings
               hooks = json.loads((folder / 'streamdeck.json').read_text())['hooks']
-              assert sorted(hooks) == sorted([
-                  'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse',
-                  'PostToolUseFailure', 'Notification', 'Stop', 'StopFailure', 'SessionEnd',
-              ])
-              for entries in hooks.values():
-                  assert entries == [{'hooks': [
-                      {'type': 'http', 'url': 'http://127.0.0.1:27461/claude', 'timeout': 2},
-                  ]}]
+              assert hooks == {'PermissionRequest': [{'hooks': [
+                  {'type': 'http', 'url': 'http://127.0.0.1:27461/claude', 'timeout': 40},
+              ]}]}
               env = json.loads((folder / 'otel.json').read_text())['env']
               assert env['CLAUDE_CODE_ENABLE_TELEMETRY'] == '1'
               assert env['OTEL_METRICS_EXPORTER'] == 'otlp'
