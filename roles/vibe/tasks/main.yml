@@ -1,0 +1,121 @@
+---
+- name: Check if Vibe is already installed
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ vibe_bin_paths }}"
+  register: vibe_installed
+
+- name: Define Vibe settings facts  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    vibe:
+      bin: "{{ vibe_bin_candidates | first | default('') }}"
+  vars:
+    vibe_bin_candidates: >-
+      {{ vibe_installed.results
+         | selectattr('stat.exists')
+         | map(attribute='item') | list }}
+
+- name: Define Vibe local model state
+  ansible.builtin.set_fact:
+    vibe_local_state:
+      providers: "{{ vibe_local_providers }}"
+      models: "{{ vibe_local_models }}"
+      settings: "{{ vibe_local_settings }}"
+      manage_providers: "{{ vibe_local_managed }}"
+      manage_models: "{{ vibe_local_managed }}"
+  vars:
+    vibe_local_managed: ["ollama", "lmstudio", "litellm"]
+    vibe_ollama_host: "{{ ollama.host | default('') | regex_replace('/+$', '') }}"
+    vibe_lmstudio_host: "{{ lmstudio.host | default('') | regex_replace('/+$', '') }}"
+    vibe_litellm_url: "{{ vibe_litellm_base_url | default('') | regex_replace('/+$', '') }}"
+    vibe_ollama_api_base: >-
+      {{ vibe_ollama_host if vibe_ollama_host == '' or vibe_ollama_host.endswith('/v1')
+         else vibe_ollama_host + '/v1' }}
+    vibe_lmstudio_api_base: >-
+      {{ vibe_lmstudio_host if vibe_lmstudio_host == '' or vibe_lmstudio_host.endswith('/v1')
+         else vibe_lmstudio_host + '/v1' }}
+    vibe_litellm_api_base: >-
+      {{ vibe_litellm_url if vibe_litellm_url == '' or vibe_litellm_url.endswith('/v1')
+         else vibe_litellm_url + '/v1' }}
+    vibe_local_providers: >-
+      {{ ([]
+          + ([{'name': 'litellm', 'api_base': vibe_litellm_api_base,
+               'api_key_env_var': vibe_litellm_api_key_env_var}]
+             if vibe_litellm_url != '' else [])
+          + ([{'name': 'ollama', 'api_base': vibe_ollama_api_base, 'api_key_env_var': ''}]
+             if ollama.host is defined and vibe_litellm_url == '' else [])
+          + ([{'name': 'lmstudio', 'api_base': vibe_lmstudio_api_base, 'api_key_env_var': ''}]
+             if lmstudio.host is defined and vibe_litellm_url == '' else [])) }}
+    vibe_litellm_model_entry: >-
+      {{ {'name': vibe_litellm_model, 'provider': 'litellm', 'alias': 'litellm'}
+         | combine({'max_context_length': vibe_litellm_max_context_length}
+                   if (vibe_litellm_max_context_length | default('')) else {})
+         | combine({'auto_compact_threshold': vibe_litellm_auto_compact_threshold}
+                   if (vibe_litellm_auto_compact_threshold | default('')) else {}) }}
+    vibe_ollama_model_entry: >-
+      {{ {'name': vibe_ollama_model, 'provider': 'ollama', 'alias': 'ollama'}
+         | combine({'max_context_length': vibe_ollama_max_context_length}
+                   if (vibe_ollama_max_context_length | default('')) else {}) }}
+    vibe_local_models: >-
+      {{ ([]
+          + ([vibe_litellm_model_entry] if vibe_litellm_url != '' else [])
+          + ([vibe_ollama_model_entry]
+             if ollama.host is defined and vibe_litellm_url == '' else [])
+          + ([{'name': vibe_lmstudio_model, 'provider': 'lmstudio', 'alias': 'lmstudio'}]
+             if lmstudio.host is defined and vibe_litellm_url == '' else [])) }}
+    vibe_api_settings: >-
+      {{ {}
+         | combine({'api_timeout': vibe_api_timeout}
+                   if (vibe_api_timeout | default('')) != '' else {})
+         | combine({'api_stream_idle_timeout': vibe_api_stream_idle_timeout}
+                   if (vibe_api_stream_idle_timeout | default('')) != '' else {}) }}
+    vibe_local_settings: "{{ vibe_api_settings if vibe_litellm_url != '' else {} }}"
+
+- name: Validate Vibe LiteLLM configuration
+  ansible.builtin.assert:
+    that:
+      - vibe_litellm_model | default('') != ''
+      - vibe_litellm_base_url | default('') is match('^https?://')
+    fail_msg: >-
+      LITELLM_BASE_URL must be an HTTP or HTTPS URL and vibe_litellm_model must be set
+      when it is configured.
+  when:
+    - vibe.bin != ''
+    - vibe_litellm_base_url | default('') != ''
+
+- name: Get Vibe version
+  ansible.builtin.command:
+    argv:
+      - "{{ vibe.bin }}"
+      - --version
+  register: vibe_version
+  changed_when: false
+  failed_when: false
+  when: vibe.bin != ''
+
+- name: Store installed Vibe version  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    vibe: "{{ vibe | combine({'version': vibe_version.stdout.split() | last}) }}"
+  when:
+    - vibe.bin != ''
+    - vibe_version.rc | default(1) == 0
+    - vibe_version.stdout | default('') != ''
+
+- name: Configure Vibe when installed
+  when:
+    - vibe.bin != ''
+    - not ansible_check_mode
+  block:
+    - name: Ensure Vibe configuration folder exists
+      ansible.builtin.file:
+        path: "{{ vibe_home }}"
+        state: directory
+        mode: "0700"
+
+    - name: Configure Grafana MCP server for Vibe
+      ansible.builtin.include_tasks: grafana.yml
+      when: vibe_grafana_url != ''
+
+    - name: Update Vibe settings without replacing user state
+      ansible.builtin.include_tasks: config.yml
+...

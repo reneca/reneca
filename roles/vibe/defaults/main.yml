@@ -1,0 +1,52 @@
+---
+vibe_home: >-
+  {{
+    lookup('ansible.builtin.env', 'VIBE_HOME')
+    | default(ansible_facts['env']['HOME'] + '/.vibe', true)
+  }}
+vibe_config_path: "{{ vibe_home }}/config.toml"
+# Candidate Vibe binary paths, the first existing one wins.
+vibe_bin_paths:
+  - "{{ ansible_facts['env']['HOME'] }}/.local/bin/vibe"
+  - /usr/local/bin/vibe
+  - /opt/homebrew/bin/vibe
+# Environment gate, overridable in tests.
+vibe_grafana_url: "{{ lookup('ansible.builtin.env', 'GRAFANA_URL', default='') }}"
+# Grafana MCP server (user configuration), configured when GRAFANA_URL is set.
+# GRAFANA_URL and GRAFANA_SERVICE_ACCOUNT_TOKEN are inherited from the Vibe environment.
+vibe_grafana_mcp:
+  transport: stdio
+  command: uvx
+  args:
+    - mcp-grafana
+# Local models from the ollama/lmstudio roles: each defined host adds a provider
+# and a model aliased after it, selectable per session with /model. active_model is
+# never changed. The role owns the providers named ollama/lmstudio/litellm and the
+# models aliased the same, removed when their host or URL is gone.
+vibe_ollama_model: "mistral-5-nano:95b-a7b-mlx-bf16"
+vibe_lmstudio_model: "mistralai/mistral-5-nano-preview"
+# External LiteLLM gateway: when LITELLM_BASE_URL is set, its provider replaces the
+# direct ollama/lmstudio ones (external URL wins, like ANTHROPIC_BASE_URL for Claude).
+# vibe_litellm_model names the model the gateway serves; vibe_litellm_api_key_env_var
+# names the environment variable holding the key ("" for no auth).
+vibe_litellm_base_url: "{{ lookup('ansible.builtin.env', 'LITELLM_BASE_URL', default='') }}"
+vibe_litellm_model: "mistral-5-nano"
+vibe_litellm_api_key_env_var: "LITELLM_API_KEY"
+# Context window declared on the managed nano models so Vibe stops guessing it
+# ("window_guessed" warning). 1048576 is the nemochonk.context_length reported by
+# `ollama show mistral-5-nano:95b-a7b-mlx-bf16`; set to 0 or "" to leave undeclared.
+vibe_ollama_max_context_length: 1048576
+vibe_litellm_max_context_length: 1048576
+# Compaction threshold on the managed litellm model: Vibe compacts the conversation
+# at this many tokens. 400000 matches the threshold Mistral's catalog sets for
+# mistral-5-flash (same 1M window); keep it below the context the gateway actually
+# serves (num_ctx). Set to 0 or "" to leave undeclared.
+vibe_litellm_auto_compact_threshold: 400000
+# Slow-gateway tolerance. Vibe has no per-provider timeout: these top-level settings
+# apply to every provider. Managed only while LITELLM_BASE_URL is set, updated in
+# place, never removed; set to "" to leave a setting unmanaged.
+vibe_api_timeout: 1800.0
+vibe_api_stream_idle_timeout: 600.0
+# Helper managing the [[providers]]/[[models]] blocks, overridden in tests.
+vibe_local_models_helper_src: "{{ role_path }}/files/vibe-local-models.py"
+...

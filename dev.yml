@@ -29,12 +29,15 @@
       when: >
         has_gui is defined and has_gui == true
 
-    # Install and configure Claude Code. Endpoint priority: ANTHROPIC_BASE_URL,
-    # LM Studio, Ollama, OpenRouter, then the Claude account (login) as fallback.
+    # Install and configure Claude Code. Endpoint priority: ANTHROPIC_BASE_URL
+    # (LiteLLM gateway), OpenRouter, then the Claude account (login) as fallback.
     - role: claude
 
     # Install and configure Codex
     - role: codex
+
+    # Configure Vibe when installed: Grafana MCP, local models, LiteLLM gateway
+    - role: vibe
 
     # Deploy personal AGENTS.md to installed AI agents (Claude Code, Codex, Vibe)
     - role: ai
@@ -88,6 +91,11 @@
             name: "Codex",
             value: "{{ {'provider': codex.provider | default(omit), 'model': codex.model | default(omit), 'oss_provider': codex.oss_provider | default(omit), 'oss_model': codex.oss_model | default(omit)} }}",
             when: "{{ codex is defined }}",
+          }
+        - {
+            name: "Vibe",
+            value: "{{ vibe.version | default(omit) }}",
+            when: "{{ vibe is defined and vibe.version is defined }}",
           }
       loop_control:
         label: "{{ item.name }}"

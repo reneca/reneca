@@ -1,0 +1,61 @@
+---
+- name: Check if Vibe configuration exists
+  ansible.builtin.stat:
+    path: "{{ vibe_config_path }}"
+  register: vibe_config_stat
+
+- name: Update Vibe configuration transactionally
+  when: >-
+    vibe_local_state.providers | length > 0
+    or vibe_local_state.models | length > 0
+    or (vibe_local_state.settings | default({}) | length > 0)
+    or vibe_config_stat.stat.exists
+  block:
+    - name: Create temporary Vibe configuration
+      ansible.builtin.tempfile:
+        path: "{{ vibe_home }}"
+        prefix: .config.toml.
+        state: file
+      register: vibe_config_temp
+
+    - name: Copy existing Vibe configuration
+      ansible.builtin.copy:
+        src: "{{ vibe_config_path }}"
+        dest: "{{ vibe_config_temp.path }}"
+        remote_src: true
+        mode: "0600"
+      when: vibe_config_stat.stat.exists
+
+    - name: Update Vibe local model providers
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ vibe_local_models_helper_src }}"
+          - "{{ vibe_config_temp.path }}"
+        stdin: "{{ vibe_local_state | to_json }}"
+      register: vibe_local_models_update
+      changed_when: vibe_local_models_update.stdout | trim == 'changed'
+
+    - name: Validate updated Vibe configuration
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -c
+          - "import sys, tomllib; tomllib.load(open(sys.argv[1], 'rb'))"
+          - "{{ vibe_config_temp.path }}"
+      changed_when: false
+
+    - name: Install updated Vibe configuration
+      ansible.builtin.copy:
+        src: "{{ vibe_config_temp.path }}"
+        dest: "{{ vibe_config_path }}"
+        remote_src: true
+        mode: "0600"
+      register: vibe_config_install
+  always:
+    - name: Remove temporary Vibe configuration
+      ansible.builtin.file:
+        path: "{{ vibe_config_temp.path }}"
+        state: absent
+      when: vibe_config_temp.path is defined
+...

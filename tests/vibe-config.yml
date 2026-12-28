@@ -1,0 +1,695 @@
+---
+- name: Test Vibe configuration updates
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create test folder
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: reneca-vibe-config.
+      register: vibe_test_folder
+
+    - name: Check for a Vibe binary for CLI tests
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ lookup('ansible.builtin.env', 'HOME') }}/.local/bin/vibe"
+        - /usr/local/bin/vibe
+        - /opt/homebrew/bin/vibe
+      register: vibe_test_bin_stat
+
+    - name: Define test facts
+      ansible.builtin.set_fact:
+        vibe_test_bin: >-
+          {{ vibe_test_bin_stat.results
+             | selectattr('stat.exists') | map(attribute='item') | list | first | default('') }}
+        vibe_grafana_mcp:
+          transport: stdio
+          command: uvx
+          args:
+            - mcp-grafana
+        vibe_local_models_helper_src: "{{ playbook_dir }}/../roles/vibe/files/vibe-local-models.py"
+        vibe_ollama_model: test-ollama-model:latest
+        vibe_lmstudio_model: test/lmstudio-model
+        vibe_litellm_base_url: ""
+        vibe_litellm_model: test/litellm-model
+        vibe_litellm_api_key_env_var: LITELLM_API_KEY
+        vibe_ollama_max_context_length: 65536
+        vibe_litellm_max_context_length: 131072
+        vibe_litellm_auto_compact_threshold: 90000
+        vibe_api_timeout: 1234.0
+        vibe_api_stream_idle_timeout: 567.0
+        vibe_local_state:
+          providers: []
+          models: []
+          settings: {}
+          manage_providers: ["ollama", "lmstudio", "litellm"]
+          manage_models: ["ollama", "lmstudio", "litellm"]
+
+    - name: Test Vibe configuration scenarios
+      block:
+        - name: Define configuration test paths
+          ansible.builtin.set_fact:
+            vibe_home: "{{ vibe_test_folder.path }}/config-home"
+            vibe_config_path: "{{ vibe_test_folder.path }}/config-home/config.toml"
+
+        - name: Create configuration test home
+          ansible.builtin.file:
+            path: "{{ vibe_home }}"
+            state: directory
+            mode: "0700"
+
+        - name: Seed Vibe configuration with application state
+          ansible.builtin.copy:
+            dest: "{{ vibe_config_path }}"
+            mode: "0600"
+            content: |
+              # This comment and the application-owned tables must survive.
+              active_model = "mistral-5-0-flash"
+
+              [[providers]]
+              name = "mistral"
+              api_base = "https://api.mistral.ai/v1"
+
+              [[providers]]
+              name = "llamacpp"
+              api_base = "http://127.0.0.1:8080/v1"
+
+              [[models]]
+              name = "devstral"
+              provider = "llamacpp"
+              alias = "local"
+
+              [tools.bash]
+              permission = "ask"
+              allowlist = [
+                  "cat",
+                  "ls",
+              ]
+
+              [[mcp_servers]]
+              name = "grafana"
+              transport = "stdio"
+              command = "uvx"
+              args = [
+                  "mcp-grafana",
+              ]
+
+              [mcp_servers.env]
+              GRAFANA_URL = "https://grafana.example.test/"
+              GRAFANA_SERVICE_ACCOUNT_TOKEN = "secret-token"
+
+        - name: Read seeded configuration
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_seeded_result
+
+        - name: Apply configuration with nothing managed
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/config.yml
+
+        - name: Read configuration after no-op apply
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_noop_result
+
+        - name: Verify unmanaged configuration is left untouched
+          ansible.builtin.assert:
+            that:
+              - not vibe_config_install.changed
+              - vibe_test_noop_result.content == vibe_test_seeded_result.content
+
+        - name: Define fresh configuration test paths
+          ansible.builtin.set_fact:
+            vibe_home: "{{ vibe_test_folder.path }}/fresh-home"
+            vibe_config_path: "{{ vibe_test_folder.path }}/fresh-home/config.toml"
+
+        - name: Create fresh configuration test home
+          ansible.builtin.file:
+            path: "{{ vibe_home }}"
+            state: directory
+            mode: "0700"
+
+        - name: Apply configuration with nothing managed on a missing file
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/config.yml
+
+        - name: Check fresh configuration absence
+          ansible.builtin.stat:
+            path: "{{ vibe_config_path }}"
+          register: vibe_test_fresh_stat
+
+        - name: Verify no configuration is created without managed state
+          ansible.builtin.assert:
+            that:
+              - not vibe_test_fresh_stat.stat.exists
+
+        - name: Select the Ollama local provider
+          ansible.builtin.set_fact:
+            vibe_local_state:
+              providers:
+                - name: ollama
+                  api_base: http://localhost:11434/v1
+                  api_key_env_var: ""
+              models:
+                - name: "{{ vibe_ollama_model }}"
+                  provider: ollama
+                  alias: ollama
+              manage_providers: ["ollama", "lmstudio"]
+              manage_models: ["ollama", "lmstudio"]
+
+        - name: Apply configuration with a local provider on a missing file
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/config.yml
+
+        - name: Read fresh configuration
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_fresh_result
+
+        - name: Parse fresh configuration
+          ansible.builtin.set_fact:
+            vibe_test_fresh_config: >-
+              {{ vibe_test_fresh_result.content | b64decode | community.general.from_toml }}
+
+        - name: Verify fresh configuration content
+          ansible.builtin.assert:
+            that:
+              - (vibe_test_fresh_config.providers | selectattr('name', 'eq', 'ollama') | first).api_base == 'http://localhost:11434/v1'
+              - (vibe_test_fresh_config.models | selectattr('alias', 'eq', 'ollama') | first).name == vibe_ollama_model
+
+        - name: Define Grafana test paths
+          ansible.builtin.set_fact:
+            vibe_home: "{{ vibe_test_folder.path }}/grafana-home"
+            vibe_config_path: "{{ vibe_test_folder.path }}/grafana-home/config.toml"
+            vibe:
+              bin: "{{ vibe_test_bin }}"
+
+        - name: Create Grafana test home
+          ansible.builtin.file:
+            path: "{{ vibe_home }}"
+            state: directory
+            mode: "0700"
+
+        - name: Seed configuration with an inline-token Grafana MCP server
+          ansible.builtin.copy:
+            dest: "{{ vibe_config_path }}"
+            mode: "0600"
+            content: |
+              active_model = "mistral-5-0-flash"
+
+              [[mcp_servers]]
+              name = "grafana"
+              transport = "stdio"
+              command = "uvx"
+              args = [
+                  "mcp-grafana",
+              ]
+
+              [mcp_servers.env]
+              GRAFANA_URL = "https://grafana.example.test/"
+              GRAFANA_SERVICE_ACCOUNT_TOKEN = "secret-token"
+          when: vibe_test_bin != ''
+
+        - name: Apply Grafana MCP management
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/grafana.yml
+          when: vibe_test_bin != ''
+
+        - name: Read configuration after Grafana MCP management
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_grafana_result
+          when: vibe_test_bin != ''
+
+        - name: Parse configuration after Grafana MCP management
+          ansible.builtin.set_fact:
+            vibe_test_grafana_config: >-
+              {{ vibe_test_grafana_result.content | b64decode | community.general.from_toml }}
+          when: vibe_test_bin != ''
+
+        - name: Verify environment inheritance replaces the inline token
+          ansible.builtin.assert:
+            that:
+              - >-
+                vibe_test_grafana_config.mcp_servers[0] == {
+                  'name': 'grafana', 'transport': 'stdio',
+                  'command': 'uvx', 'args': ['mcp-grafana'],
+                }
+              - vibe_test_grafana_config.active_model == 'mistral-5-0-flash'
+              - "'secret-token' not in (vibe_test_grafana_result.content | b64decode)"
+          when: vibe_test_bin != ''
+
+        - name: Apply identical Grafana MCP management again
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/grafana.yml
+          when: vibe_test_bin != ''
+
+        - name: Read configuration after identical Grafana MCP management
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_grafana_again_result
+          when: vibe_test_bin != ''
+
+        - name: Verify Grafana MCP management is idempotent
+          ansible.builtin.assert:
+            that:
+              - vibe_test_grafana_again_result.content == vibe_test_grafana_result.content
+          when: vibe_test_bin != ''
+
+        - name: Define detection test paths
+          ansible.builtin.set_fact:
+            vibe_home: "{{ vibe_test_folder.path }}/detect-home"
+            vibe_config_path: "{{ vibe_test_folder.path }}/detect-home/config.toml"
+            vibe_bin_paths:
+              - "{{ vibe_test_folder.path }}/no-such-vibe"
+            vibe_grafana_url: ""
+
+        - name: Apply the Vibe role without an installed binary
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/main.yml
+
+        - name: Check detection test home after the role
+          ansible.builtin.stat:
+            path: "{{ vibe_home }}"
+          register: vibe_test_detect_home
+
+        - name: Verify nothing is configured without Vibe installed
+          ansible.builtin.assert:
+            that:
+              - vibe.bin == ''
+              - not vibe_test_detect_home.stat.exists
+
+        - name: Define installed detection test paths
+          ansible.builtin.set_fact:
+            vibe_home: "{{ vibe_test_folder.path }}/installed-home"
+            vibe_config_path: "{{ vibe_test_folder.path }}/installed-home/config.toml"
+            vibe_bin_paths:
+              - "{{ vibe_test_folder.path }}/no-such-vibe"
+              - "{{ vibe_test_bin }}"
+            vibe_grafana_url: ""
+          when: vibe_test_bin != ''
+
+        - name: Apply the Vibe role with an installed binary
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/main.yml
+          when: vibe_test_bin != ''
+
+        - name: Check installed configuration absence
+          ansible.builtin.stat:
+            path: "{{ vibe_config_path }}"
+          register: vibe_test_installed_stat
+          when: vibe_test_bin != ''
+
+        - name: Verify detection, version and no unmanaged configuration
+          ansible.builtin.assert:
+            that:
+              - vibe.bin == vibe_test_bin
+              - vibe.version is defined
+              - not vibe_test_installed_stat.stat.exists
+          when: vibe_test_bin != ''
+        - name: Define local model test paths
+          ansible.builtin.set_fact:
+            vibe_home: "{{ vibe_test_folder.path }}/local-home"
+            vibe_config_path: "{{ vibe_test_folder.path }}/local-home/config.toml"
+
+        - name: Create local model test home
+          ansible.builtin.file:
+            path: "{{ vibe_home }}"
+            state: directory
+            mode: "0700"
+
+        - name: Seed configuration with user and stale managed blocks
+          ansible.builtin.copy:
+            dest: "{{ vibe_config_path }}"
+            mode: "0600"
+            content: |
+              # User comment that must survive
+              active_model = "mistral-5-0-flash"
+
+              [[providers]]
+              name = "mistral"
+              api_base = "https://api.mistral.ai/v1"
+              api_key_env_var = "MISTRAL_API_KEY"
+
+              [[providers]]
+              name = "llamacpp"
+              api_base = "http://127.0.0.1:8080/v1"
+              api_key_env_var = ""
+              backend = "generic"
+
+              [[providers]]
+              name = "lmstudio"
+              api_base = "http://localhost:9999/v1"
+              api_key_env_var = ""
+
+              [[models]]
+              name = "devstral"
+              provider = "llamacpp"
+              alias = "local"
+
+              [[models]]
+              name = "old-model"
+              provider = "lmstudio"
+              alias = "lmstudio"
+
+              [[mcp_servers]]
+              name = "grafana"
+              transport = "stdio"
+              command = "uvx"
+
+        - name: Select both local providers
+          ansible.builtin.set_fact:
+            vibe_local_state:
+              providers:
+                - name: ollama
+                  api_base: http://localhost:11434/v1
+                  api_key_env_var: ""
+                - name: lmstudio
+                  api_base: http://localhost:1234/v1
+                  api_key_env_var: ""
+              models:
+                - name: "{{ vibe_ollama_model }}"
+                  provider: ollama
+                  alias: ollama
+                - name: "{{ vibe_lmstudio_model }}"
+                  provider: lmstudio
+                  alias: lmstudio
+              manage_providers: ["ollama", "lmstudio"]
+              manage_models: ["ollama", "lmstudio"]
+
+        - name: Apply configuration with both local providers
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/config.yml
+
+        - name: Read configuration with local providers
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_local_result
+
+        - name: Parse configuration with local providers
+          ansible.builtin.set_fact:
+            vibe_test_local_config: >-
+              {{ vibe_test_local_result.content | b64decode | community.general.from_toml }}
+
+        - name: Verify local providers, models and user state
+          ansible.builtin.assert:
+            that:
+              - "'# User comment that must survive' in (vibe_test_local_result.content | b64decode)"
+              - vibe_test_local_config.mcp_servers[0].name == 'grafana'
+              - vibe_test_local_config.providers | length == 4
+              - (vibe_test_local_config.providers | selectattr('name', 'eq', 'llamacpp') | first).backend == 'generic'
+              - (vibe_test_local_config.providers | selectattr('name', 'eq', 'ollama') | first).api_base == 'http://localhost:11434/v1'
+              - (vibe_test_local_config.providers | selectattr('name', 'eq', 'lmstudio') | first).api_base == 'http://localhost:1234/v1'
+              - vibe_test_local_config.models | length == 3
+              - (vibe_test_local_config.models | selectattr('alias', 'eq', 'local') | first).name == 'devstral'
+              - (vibe_test_local_config.models | selectattr('alias', 'eq', 'ollama') | first).name == vibe_ollama_model
+              - (vibe_test_local_config.models | selectattr('alias', 'eq', 'lmstudio') | first).name == vibe_lmstudio_model
+              - vibe_test_local_config.active_model == 'mistral-5-0-flash'
+
+        - name: Apply identical local provider configuration again
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/config.yml
+
+        - name: Verify local provider update is idempotent
+          ansible.builtin.assert:
+            that:
+              - not vibe_config_install.changed
+              - vibe_local_models_update.stdout | trim == 'unchanged'
+
+        - name: Select only the Ollama local provider
+          ansible.builtin.set_fact:
+            vibe_local_state:
+              providers:
+                - name: ollama
+                  api_base: http://localhost:11434/v1
+                  api_key_env_var: ""
+              models:
+                - name: "{{ vibe_ollama_model }}"
+                  provider: ollama
+                  alias: ollama
+              manage_providers: ["ollama", "lmstudio"]
+              manage_models: ["ollama", "lmstudio"]
+
+        - name: Apply configuration with only Ollama
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/config.yml
+
+        - name: Read configuration with only Ollama
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_ollama_only_result
+
+        - name: Parse configuration with only Ollama
+          ansible.builtin.set_fact:
+            vibe_test_ollama_only_config: >-
+              {{ vibe_test_ollama_only_result.content | b64decode | community.general.from_toml }}
+
+        - name: Verify LM Studio blocks are removed
+          ansible.builtin.assert:
+            that:
+              - vibe_test_ollama_only_config.providers | length == 3
+              - vibe_test_ollama_only_config.providers | selectattr('name', 'eq', 'lmstudio') | list | length == 0
+              - vibe_test_ollama_only_config.models | length == 2
+              - vibe_test_ollama_only_config.models | selectattr('alias', 'eq', 'lmstudio') | list | length == 0
+              - (vibe_test_ollama_only_config.providers | selectattr('name', 'eq', 'llamacpp') | first).backend == 'generic'
+
+        - name: Select no local provider
+          ansible.builtin.set_fact:
+            vibe_local_state:
+              providers: []
+              models: []
+              manage_providers: ["ollama", "lmstudio"]
+              manage_models: ["ollama", "lmstudio"]
+
+        - name: Apply configuration without local providers
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/config.yml
+
+        - name: Read configuration without local providers
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_no_local_result
+
+        - name: Parse configuration without local providers
+          ansible.builtin.set_fact:
+            vibe_test_no_local_config: >-
+              {{ vibe_test_no_local_result.content | b64decode | community.general.from_toml }}
+
+        - name: Verify only user providers and models remain
+          ansible.builtin.assert:
+            that:
+              - vibe_test_no_local_config.providers | length == 2
+              - vibe_test_no_local_config.models | length == 1
+              - (vibe_test_no_local_config.models | first).alias == 'local'
+              - vibe_test_no_local_config.active_model == 'mistral-5-0-flash'
+
+        - name: Define settings test paths
+          ansible.builtin.set_fact:
+            vibe_home: "{{ vibe_test_folder.path }}/settings-home"
+            vibe_config_path: "{{ vibe_test_folder.path }}/settings-home/config.toml"
+
+        - name: Create settings test home
+          ansible.builtin.file:
+            path: "{{ vibe_home }}"
+            state: directory
+            mode: "0700"
+
+        - name: Seed configuration with an existing top-level setting
+          ansible.builtin.copy:
+            dest: "{{ vibe_config_path }}"
+            mode: "0600"
+            content: |
+              # User comment that must survive
+              active_model = "mistral-5-0-flash"
+              api_timeout = 720.0
+
+              [[providers]]
+              name = "mistral"
+              api_base = "https://api.mistral.ai/v1"
+
+        - name: Select slow-gateway settings
+          ansible.builtin.set_fact:
+            vibe_local_state:
+              providers: []
+              models: []
+              settings:
+                api_timeout: 1234.0
+                api_stream_idle_timeout: 567.0
+              manage_providers: ["ollama", "lmstudio", "litellm"]
+              manage_models: ["ollama", "lmstudio", "litellm"]
+
+        - name: Apply configuration with settings
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/config.yml
+
+        - name: Read configuration with settings
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_settings_result
+
+        - name: Parse configuration with settings
+          ansible.builtin.set_fact:
+            vibe_test_settings_config: >-
+              {{ vibe_test_settings_result.content | b64decode | community.general.from_toml }}
+
+        - name: Verify settings update in place and land before the first table
+          ansible.builtin.assert:
+            that:
+              - vibe_test_settings_config.api_timeout == 1234.0
+              - vibe_test_settings_config.api_stream_idle_timeout == 567.0
+              - vibe_test_settings_config.active_model == 'mistral-5-0-flash'
+              - "'# User comment that must survive' in (vibe_test_settings_result.content | b64decode)"
+              - "'api_timeout = 720.0' not in (vibe_test_settings_result.content | b64decode)"
+              - >-
+                (vibe_test_settings_result.content | b64decode).index('api_stream_idle_timeout')
+                < (vibe_test_settings_result.content | b64decode).index('[[providers]]')
+
+        - name: Apply identical settings again
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/config.yml
+
+        - name: Verify settings update is idempotent
+          ansible.builtin.assert:
+            that:
+              - not vibe_config_install.changed
+              - vibe_local_models_update.stdout | trim == 'unchanged'
+
+        - name: Select no settings
+          ansible.builtin.set_fact:
+            vibe_local_state:
+              providers: []
+              models: []
+              settings: {}
+              manage_providers: ["ollama", "lmstudio", "litellm"]
+              manage_models: ["ollama", "lmstudio", "litellm"]
+
+        - name: Apply configuration without settings
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/config.yml
+
+        - name: Read configuration after dropping settings
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_settings_kept_result
+
+        - name: Parse configuration after dropping settings
+          ansible.builtin.set_fact:
+            vibe_test_settings_kept_config: >-
+              {{ vibe_test_settings_kept_result.content | b64decode | community.general.from_toml }}
+
+        - name: Verify settings are never removed
+          ansible.builtin.assert:
+            that:
+              - vibe_test_settings_kept_config.api_timeout == 1234.0
+              - vibe_test_settings_kept_config.api_stream_idle_timeout == 567.0
+
+        - name: Define local end-to-end test paths
+          ansible.builtin.set_fact:
+            vibe_home: "{{ vibe_test_folder.path }}/local-e2e-home"
+            vibe_config_path: "{{ vibe_test_folder.path }}/local-e2e-home/config.toml"
+            vibe_bin_paths:
+              - "{{ vibe_test_bin }}"
+            vibe_grafana_url: ""
+            ollama:
+              host: http://localhost:11434
+            lmstudio:
+              host: http://localhost:1234
+          when: vibe_test_bin != ''
+
+        - name: Apply the Vibe role with ollama and lmstudio facts
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/main.yml
+          when: vibe_test_bin != ''
+
+        - name: Read end-to-end configuration
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_e2e_result
+          when: vibe_test_bin != ''
+
+        - name: Parse end-to-end configuration
+          ansible.builtin.set_fact:
+            vibe_test_e2e_config: >-
+              {{ vibe_test_e2e_result.content | b64decode | community.general.from_toml }}
+          when: vibe_test_bin != ''
+
+        - name: Verify role facts produce local providers and models
+          ansible.builtin.assert:
+            that:
+              - (vibe_test_e2e_config.providers | selectattr('name', 'eq', 'ollama') | first).api_base == 'http://localhost:11434/v1'
+              - (vibe_test_e2e_config.providers | selectattr('name', 'eq', 'lmstudio') | first).api_base == 'http://localhost:1234/v1'
+              - (vibe_test_e2e_config.models | selectattr('alias', 'eq', 'ollama') | first).name == vibe_ollama_model
+              - (vibe_test_e2e_config.models | selectattr('alias', 'eq', 'ollama') | first).max_context_length == 65536
+              - (vibe_test_e2e_config.models | selectattr('alias', 'eq', 'lmstudio') | first).name == vibe_lmstudio_model
+              - vibe_test_e2e_config.api_timeout is not defined
+          when: vibe_test_bin != ''
+
+        - name: Define LiteLLM test paths
+          ansible.builtin.set_fact:
+            vibe_home: "{{ vibe_test_folder.path }}/litellm-home"
+            vibe_config_path: "{{ vibe_test_folder.path }}/litellm-home/config.toml"
+            vibe_bin_paths:
+              - "{{ vibe_test_bin }}"
+            vibe_grafana_url: ""
+            vibe_litellm_base_url: http://litellm.example.test:4000
+            ollama:
+              host: http://localhost:11434
+            lmstudio:
+              host: http://localhost:1234
+          when: vibe_test_bin != ''
+
+        - name: Apply the Vibe role with a LiteLLM URL
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/main.yml
+          when: vibe_test_bin != ''
+
+        - name: Read LiteLLM configuration
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_litellm_result
+          when: vibe_test_bin != ''
+
+        - name: Parse LiteLLM configuration
+          ansible.builtin.set_fact:
+            vibe_test_litellm_config: >-
+              {{ vibe_test_litellm_result.content | b64decode | community.general.from_toml }}
+          when: vibe_test_bin != ''
+
+        - name: Verify the external URL wins over local providers
+          ansible.builtin.assert:
+            that:
+              - (vibe_test_litellm_config.providers | selectattr('name', 'eq', 'litellm') | first).api_base == 'http://litellm.example.test:4000/v1'
+              - (vibe_test_litellm_config.providers | selectattr('name', 'eq', 'litellm') | first).api_key_env_var == vibe_litellm_api_key_env_var
+              - vibe_test_litellm_config.providers | selectattr('name', 'eq', 'ollama') | list | length == 0
+              - vibe_test_litellm_config.providers | selectattr('name', 'eq', 'lmstudio') | list | length == 0
+              - (vibe_test_litellm_config.models | selectattr('alias', 'eq', 'litellm') | first).name == vibe_litellm_model
+              - (vibe_test_litellm_config.models | selectattr('alias', 'eq', 'litellm') | first).max_context_length == 131072
+              - (vibe_test_litellm_config.models | selectattr('alias', 'eq', 'litellm') | first).auto_compact_threshold == 90000
+              - vibe_test_litellm_config.models | selectattr('alias', 'eq', 'ollama') | list | length == 0
+              - vibe_test_litellm_config.api_timeout == 1234.0
+              - vibe_test_litellm_config.api_stream_idle_timeout == 567.0
+          when: vibe_test_bin != ''
+
+        - name: Remove the LiteLLM URL
+          ansible.builtin.set_fact:
+            vibe_litellm_base_url: ""
+          when: vibe_test_bin != ''
+
+        - name: Apply the Vibe role without a LiteLLM URL
+          ansible.builtin.include_tasks: ../roles/vibe/tasks/main.yml
+          when: vibe_test_bin != ''
+
+        - name: Read configuration without LiteLLM
+          ansible.builtin.slurp:
+            src: "{{ vibe_config_path }}"
+          register: vibe_test_nolitellm_result
+          when: vibe_test_bin != ''
+
+        - name: Parse configuration without LiteLLM
+          ansible.builtin.set_fact:
+            vibe_test_nolitellm_config: >-
+              {{ vibe_test_nolitellm_result.content | b64decode | community.general.from_toml }}
+          when: vibe_test_bin != ''
+
+        - name: Verify local providers return without the external URL
+          ansible.builtin.assert:
+            that:
+              - vibe_test_nolitellm_config.providers | selectattr('name', 'eq', 'litellm') | list | length == 0
+              - vibe_test_nolitellm_config.models | selectattr('alias', 'eq', 'litellm') | list | length == 0
+              - (vibe_test_nolitellm_config.providers | selectattr('name', 'eq', 'ollama') | first).api_base == 'http://localhost:11434/v1'
+              - (vibe_test_nolitellm_config.providers | selectattr('name', 'eq', 'lmstudio') | first).api_base == 'http://localhost:1234/v1'
+              - (vibe_test_nolitellm_config.models | selectattr('alias', 'eq', 'ollama') | first).name == vibe_ollama_model
+              - vibe_test_nolitellm_config.api_timeout == 1234.0
+          when: vibe_test_bin != ''
+      always:
+        - name: Remove test folder
+          ansible.builtin.file:
+            path: "{{ vibe_test_folder.path }}"
+            state: absent
+...

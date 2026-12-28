@@ -20,115 +20,70 @@
             validate: "{{ ansible_playbook_python }} -m json.tool %s"
           vars:
             claude_code: "{{ item.claude_code }}"
-            lmstudio: "{{ item.lmstudio }}"
-            ollama: "{{ item.ollama }}"
+            claude_code_grafana_mcp_read_tools:
+              - query_prometheus
+              - search_dashboards
           loop:
             - name: custom
               claude_code:
                 api_key_helper: ~/.claude/api-key-gen.sh
                 base_url: https://example.test/api
                 openrouter_enabled: false
-                auth_token: ""
+                gateway: true
                 model: opus
                 opus_model: gateway/opus
                 sonnet_model: gateway/sonnet
                 haiku_model: gateway/haiku
-              lmstudio: {}
-              ollama: {}
-            - name: lmstudio
-              claude_code:
-                api_key_helper: ""
-                base_url: http://localhost:1234
-                openrouter_enabled: false
-                auth_token: lmstudio
-                model: qwen/qwen3-coder-next
-              lmstudio:
-                host: http://localhost:1234
-              ollama: {}
-            - name: lmstudio-small-haiku
-              claude_code:
-                api_key_helper: ""
-                base_url: http://localhost:1234
-                openrouter_enabled: false
-                auth_token: lmstudio
-                model: qwen/qwen3-coder-next
-                opus_model: qwen/qwen3-coder-next
-                sonnet_model: qwen/qwen3-coder-next
-                haiku_model: local/small-model
-              lmstudio:
-                host: http://localhost:1234
-              ollama: {}
-            - name: ollama-small-haiku
-              claude_code:
-                api_key_helper: ""
-                base_url: http://localhost:11434
-                openrouter_enabled: false
-                auth_token: ollama
-                model: qwen3-coder-next:q8_0
-                opus_model: qwen3-coder-next:q8_0
-                sonnet_model: qwen3-coder-next:q8_0
-                haiku_model: local/small-model
-              lmstudio: {}
-              ollama:
-                host: http://localhost:11434
             - name: openrouter
               claude_code:
                 api_key_helper: ~/.claude/openrouter-api-key-helper.sh
                 base_url: https://openrouter.ai/api
                 openrouter_enabled: true
-                auth_token: ""
                 model: ~anthropic/claude-sonnet-latest
                 opus_model: ~anthropic/claude-opus-latest
                 sonnet_model: ~anthropic/claude-sonnet-latest
                 haiku_model: ~anthropic/claude-haiku-latest
-              lmstudio: {}
-              ollama: {}
             - name: openrouter-custom
               claude_code:
                 api_key_helper: ~/.claude/openrouter-api-key-helper.sh
                 base_url: https://openrouter.ai/api
                 openrouter_enabled: true
-                auth_token: ""
                 model: sonnet
                 opus_model: provider/large
                 sonnet_model: provider/medium
                 haiku_model: provider/small
-              lmstudio: {}
-              ollama: {}
             - name: native
               claude_code:
                 api_key_helper: ""
                 base_url: ""
                 openrouter_enabled: false
-                auth_token: ""
                 model: ""
                 opus_model: ""
                 sonnet_model: ""
                 haiku_model: ""
-              lmstudio: {}
-              ollama: {}
             - name: otel
               claude_code:
                 api_key_helper: ""
                 base_url: ""
                 openrouter_enabled: false
-                auth_token: ""
                 model: ""
                 otel_endpoint: http://localhost:4318
                 otel_protocol: http/protobuf
                 otel_host_name: example-host
-              lmstudio: {}
-              ollama: {}
             - name: streamdeck
               claude_code:
                 api_key_helper: ""
                 base_url: ""
                 openrouter_enabled: false
-                auth_token: ""
                 model: ""
                 hooks_url: http://127.0.0.1:27461/claude
-              lmstudio: {}
-              ollama: {}
+            - name: grafana
+              claude_code:
+                api_key_helper: ""
+                base_url: ""
+                openrouter_enabled: false
+                model: ""
+                grafana_mcp: true
           loop_control:
             label: "{{ item.name }}"
 
@@ -184,13 +139,6 @@
               folder = Path(sys.argv[1])
               for name, model, tiers in [
                   ('custom', 'opus', ('gateway/opus', 'gateway/sonnet', 'gateway/haiku')),
-                  ('lmstudio', 'qwen/qwen3-coder-next', ('qwen/qwen3-coder-next',) * 3),
-                  ('lmstudio-small-haiku', 'qwen/qwen3-coder-next', (
-                      'qwen/qwen3-coder-next', 'qwen/qwen3-coder-next', 'local/small-model',
-                  )),
-                  ('ollama-small-haiku', 'qwen3-coder-next:q8_0', (
-                      'qwen3-coder-next:q8_0', 'qwen3-coder-next:q8_0', 'local/small-model',
-                  )),
                   ('openrouter', '~anthropic/claude-sonnet-latest', (
                       '~anthropic/claude-opus-latest',
                       '~anthropic/claude-sonnet-latest',
@@ -202,12 +150,24 @@
                   assert settings['model'] == model, name
                   for tier, expected in zip(('OPUS', 'SONNET', 'HAIKU'), tiers):
                       assert settings['env'][f'ANTHROPIC_DEFAULT_{tier}_MODEL'] == expected, (name, tier)
+              env = json.loads((folder / 'custom.json').read_text())['env']
+              assert env['API_TIMEOUT_MS'] == '3600000'
+              assert env['CLAUDE_STREAM_IDLE_TIMEOUT_MS'] == '600000'
+              assert env['API_FORCE_IDLE_TIMEOUT'] == '0'
+              assert env['CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT'] == '1'
+              env = json.loads((folder / 'openrouter.json').read_text())['env']
+              assert 'API_TIMEOUT_MS' not in env
               settings = json.loads((folder / 'native.json').read_text())
               assert 'model' not in settings
               assert not any(k.startswith('ANTHROPIC_') for k in settings['env'])
               assert not any(k.startswith('OTEL_') for k in settings['env'])
               assert 'CLAUDE_CODE_ENABLE_TELEMETRY' not in settings['env']
               assert 'hooks' not in settings
+              assert not any(r.startswith('mcp__grafana__') for r in settings['permissions']['allow'])
+              allow = json.loads((folder / 'grafana.json').read_text())['permissions']['allow']
+              assert [r for r in allow if r.startswith('mcp__')] == [
+                  'mcp__grafana__query_prometheus', 'mcp__grafana__search_dashboards',
+              ]
               hooks = json.loads((folder / 'streamdeck.json').read_text())['hooks']
               assert hooks == {'PermissionRequest': [{'hooks': [
                   {'type': 'http', 'url': 'http://127.0.0.1:27461/claude', 'timeout': 40},

@@ -6,9 +6,9 @@
   register: ai_homes_stat
 
 - name: Deploy personal agent instructions
-  ansible.builtin.copy:
+  ansible.builtin.template:
     mode: "0640"
-    src: AGENTS.md
+    src: AGENTS.md.j2
     dest: "{{ item.item }}"
   loop: "{{ ai_homes_stat.results }}"
   loop_control:

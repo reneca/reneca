@@ -1,6 +1,6 @@
 {% set api_key_helper = claude_code.api_key_helper | default('', true) %}
 {% set base_url = claude_code.base_url | default('', true) %}
-{% set auth_token = claude_code.auth_token | default('', true) %}
+{% set gateway = claude_code.gateway | default(false) | bool %}
 {% set model = claude_code.model | default('', true) %}
 {% set opus_model = claude_code.opus_model | default(model, true) %}
 {% set sonnet_model = claude_code.sonnet_model | default(model, true) %}
@@ -8,12 +8,13 @@
 {% set otel_endpoint = claude_code.otel_endpoint | default('', true) %}
 {% set hooks_url = claude_code.hooks_url | default('', true) %}
 {% set hooks_timeout = claude_code.hooks_timeout | default(40, true) | int %}
+{% set grafana_mcp = claude_code.grafana_mcp | default(false) | bool %}
 {
 {% if api_key_helper != '' and base_url != '' %}
   "apiKeyHelper": {{ api_key_helper | to_json }},
 {% endif %}
   "env": {
-{% if lmstudio.host is defined or ollama.host is defined %}
+{% if gateway %}
     "API_TIMEOUT_MS": "3600000",
     "CLAUDE_STREAM_IDLE_TIMEOUT_MS": "600000",
     "API_FORCE_IDLE_TIMEOUT": "0",
@@ -22,9 +23,6 @@
 {% if base_url != '' %}
 {% if api_key_helper != '' %}
     "CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "21600000",
-{% elif auth_token != '' %}
-    "ANTHROPIC_AUTH_TOKEN": {{ auth_token | to_json }},
-    "ANTHROPIC_API_KEY": "",
 {% endif %}
     "ANTHROPIC_BASE_URL": {{ base_url | to_json }},
 {% endif %}
@@ -105,6 +103,11 @@
       "Bash(glab release view:*)",
       "Bash(glab repo view:*)",
       "Read(~/.zshrc)",
+{% if grafana_mcp %}
+{% for tool in claude_code_grafana_mcp_read_tools %}
+      {{ ('mcp__grafana__' ~ tool) | to_json }},
+{% endfor %}
+{% endif %}
       "WebSearch",
       "WebFetch(domain:github.com)",
       "WebFetch(domain:raw.githubusercontent.com)",

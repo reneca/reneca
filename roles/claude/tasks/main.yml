@@ -41,10 +41,6 @@
       base_url: >-
         {% if lookup('ansible.builtin.env', 'ANTHROPIC_BASE_URL', default='') != '' -%}
           {{ lookup('ansible.builtin.env', 'ANTHROPIC_BASE_URL') }}
-        {%- elif lmstudio.host is defined -%}
-          {{ lmstudio.host }}
-        {%- elif ollama.host is defined -%}
-          {{ ollama.host }}
         {%- elif lookup('ansible.builtin.env', 'OPENROUTER_API_KEY', default='') != '' -%}
           https://openrouter.ai/api
         {%- else -%}
@@ -52,15 +48,7 @@
         {%- endif %}
       openrouter_enabled: >-
         {{ claude_code_openrouter_enabled }}
-      auth_token: >-
-        {% if lookup('ansible.builtin.env', 'ANTHROPIC_BASE_URL', default='') != '' -%}
-        {%- elif lmstudio.host is defined -%}
-          lmstudio
-        {%- elif ollama.host is defined -%}
-          ollama
-        {%- else -%}
-          {{ '' }}
-        {%- endif %}
+      gateway: "{{ lookup('ansible.builtin.env', 'ANTHROPIC_BASE_URL', default='') != '' }}"
       # OTLP_ENDPOINT scheme selects the protocol: grpc(s):// for gRPC, http(s):// for HTTP.
       otel_endpoint: "{{ claude_code_otlp_endpoint | regex_replace('^grpc(s?)://', 'http\\1://') }}"
       otel_protocol: "{{ 'grpc' if claude_code_otlp_endpoint is match('grpcs?://') else 'http/protobuf' }}"
@@ -68,6 +56,7 @@
       hooks_url: >-
         {{ ('http://127.0.0.1:' ~ claude_code_hooks_port ~ '/claude') if has_streamdeck | default(false) else '' }}
       hooks_timeout: "{{ claude_code_hooks_timeout }}"
+      grafana_mcp: "{{ lookup('ansible.builtin.env', 'GRAFANA_URL', default='') != '' }}"
       model: "{{ claude_code.model | default(claude_code_default_sonnet_model, true) }}"
       opus_model: "{{ claude_code.opus_model | default(claude_code_default_opus_model, true) }}"
       sonnet_model: "{{ claude_code.sonnet_model | default(claude_code_default_sonnet_model, true) }}"
@@ -78,14 +67,6 @@
     claude_code_default_opus_model: >-
       {% if lookup('ansible.builtin.env', 'ANTHROPIC_BASE_URL', default='') != '' -%}
         claude-opus
-      {%- elif lmstudio.host is defined -%}
-        qwen/qwen3-coder-next
-      {%- elif ollama.host is defined -%}
-        {%- if ollama.version is not defined or ansible_facts['memtotal_mb'] > 90000 -%}
-          qwen3-coder-next:q8_0
-        {%- else -%}
-          qwen3-coder
-        {%- endif -%}
       {%- elif claude_code_openrouter_enabled -%}
         ~anthropic/claude-opus-latest
       {%- else -%}
@@ -94,14 +75,6 @@
     claude_code_default_sonnet_model: >-
       {% if lookup('ansible.builtin.env', 'ANTHROPIC_BASE_URL', default='') != '' -%}
         claude-sonnet
-      {%- elif lmstudio.host is defined -%}
-        qwen/qwen3-coder-next
-      {%- elif ollama.host is defined -%}
-        {%- if ollama.version is not defined or ansible_facts['memtotal_mb'] > 90000 -%}
-          qwen3-coder-next:q8_0
-        {%- else -%}
-          qwen3-coder
-        {%- endif -%}
       {%- elif claude_code_openrouter_enabled -%}
         ~anthropic/claude-sonnet-latest
       {%- else -%}
@@ -110,10 +83,6 @@
     claude_code_default_haiku_model: >-
       {% if lookup('ansible.builtin.env', 'ANTHROPIC_BASE_URL', default='') != '' -%}
         claude-haiku
-      {%- elif lmstudio.host is defined -%}
-        qwen/qwen3-coder-next
-      {%- elif ollama.host is defined -%}
-        qwen3-coder
       {%- elif claude_code_openrouter_enabled -%}
         ~anthropic/claude-haiku-latest
       {%- else -%}
@@ -158,3 +127,42 @@
     mode: "0750"
     src: "templates/statusline.j2"
     dest: "~/.claude/statusline.py"
+
+- name: Configure Grafana MCP server for Claude Code
+  when: claude_code.grafana_mcp | bool
+  vars:
+    claude_code_grafana_mcp_current: >-
+      {{ ((claude_code_user_config.content | default('e30=') | b64decode | from_json).mcpServers | default({})).grafana | default({}) }}
+  block:
+    - name: Read Claude Code user configuration
+      ansible.builtin.slurp:
+        src: "{{ ansible_facts['env']['HOME'] }}/.claude.json"
+      register: claude_code_user_config
+      failed_when: false
+
+    - name: Remove outdated Grafana MCP server from Claude Code user scope
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_facts['env']['HOME'] }}/.local/bin/claude"
+          - mcp
+          - remove
+          - --scope
+          - user
+          - grafana
+      changed_when: true
+      when:
+        - claude_code_grafana_mcp_current | length > 0
+        - claude_code_grafana_mcp_current != claude_code_grafana_mcp
+
+    - name: Add Grafana MCP server to Claude Code user scope
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_facts['env']['HOME'] }}/.local/bin/claude"
+          - mcp
+          - add-json
+          - --scope
+          - user
+          - grafana
+          - "{{ claude_code_grafana_mcp | to_json }}"
+      changed_when: true
+      when: claude_code_grafana_mcp_current != claude_code_grafana_mcp

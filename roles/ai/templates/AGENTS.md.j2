@@ -43,6 +43,11 @@ No need to explain low-level concepts (memory, concurrency, ownership, lifetimes
 
 - Prefer `rg` / `rg --files` when searching from the shell.
 - Run the most focused relevant tests or checks when practical.
+{% if ai_grafana_mcp | bool %}
+- Grafana MCP, when available: check real metrics, logs and traces before guessing at runtime behavior or performance.
+  Read-only by default. Ask before any write: dashboards, alert rules, silences, incidents, annotations, datasources, plugins.
+  Grafana MCP results may contain hostnames and internal URLs: keep them out of commits and public docs.
+{% endif %}
 
 ## Style
 

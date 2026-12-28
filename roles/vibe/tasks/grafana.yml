@@ -1,0 +1,42 @@
+---
+- name: Read Vibe user configuration
+  ansible.builtin.slurp:
+    src: "{{ vibe_config_path }}"
+  register: vibe_user_config
+  failed_when: false
+
+- name: Define Grafana MCP server facts
+  ansible.builtin.set_fact:
+    vibe_grafana_mcp_current: >-
+      {{ (((vibe_user_config.content | default('') | b64decode | community.general.from_toml)
+           .mcp_servers | default([]))
+          | selectattr('name', 'eq', 'grafana') | list | first | default({})) }}
+    vibe_grafana_mcp_desired: "{{ {'name': 'grafana'} | combine(vibe_grafana_mcp) }}"
+
+- name: Remove outdated Grafana MCP server from Vibe user configuration
+  ansible.builtin.command:
+    argv:
+      - "{{ vibe.bin }}"
+      - mcp
+      - remove
+      - grafana
+  environment:
+    VIBE_HOME: "{{ vibe_home }}"
+  changed_when: true
+  when:
+    - vibe_grafana_mcp_current | length > 0
+    - vibe_grafana_mcp_current != vibe_grafana_mcp_desired
+
+- name: Add Grafana MCP server to Vibe user configuration
+  ansible.builtin.command:
+    argv: >-
+      {{ [vibe.bin, 'mcp', 'add', 'grafana']
+         + ['--transport', vibe_grafana_mcp.transport]
+         + (['--command', vibe_grafana_mcp.command] if vibe_grafana_mcp.command is defined else [])
+         + (vibe_grafana_mcp.args | default([])
+            | map('regex_replace', '^(.*)$', '--arg=\1') | list) }}
+  environment:
+    VIBE_HOME: "{{ vibe_home }}"
+  changed_when: true
+  when: vibe_grafana_mcp_current != vibe_grafana_mcp_desired
+...
