@@ -28,6 +28,10 @@ vibe_grafana_mcp:
 vibe_litellm_base_url: "{{ lookup('ansible.builtin.env', 'LITELLM_BASE_URL', default='') }}"
 vibe_litellm_model: "mistral-5-nano"
 vibe_litellm_api_key_env_var: "LITELLM_API_KEY"
+# Reasoning level sent on the managed litellm model ("off", "low", "medium",
+# "high", "xhigh", "max", or any word the gateway accepts). Set to "" to stop
+# managing it; a thinking key already present in the config is then preserved.
+vibe_litellm_thinking: "max"
 # Context window declared on the managed litellm model so Vibe stops guessing it
 # ("window_guessed" warning); set to 0 or "" to leave undeclared.
 vibe_litellm_max_context_length: 1048576

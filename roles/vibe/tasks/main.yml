@@ -38,6 +38,8 @@
           if vibe_litellm_url != '' else []) }}
     vibe_litellm_model_entry: >-
       {{ {'name': vibe_litellm_model, 'provider': 'litellm', 'alias': vibe_litellm_model ~ ' (litellm)'}
+         | combine({'thinking': vibe_litellm_thinking}
+                   if (vibe_litellm_thinking | default('')) else {})
          | combine({'max_context_length': vibe_litellm_max_context_length}
                    if (vibe_litellm_max_context_length | default('')) else {})
          | combine({'auto_compact_threshold': vibe_litellm_auto_compact_threshold}

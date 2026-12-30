@@ -33,6 +33,7 @@
         vibe_litellm_base_url: ""
         vibe_litellm_model: test/litellm-model
         vibe_litellm_api_key_env_var: LITELLM_API_KEY
+        vibe_litellm_thinking: "high"
         vibe_litellm_max_context_length: 131072
         vibe_litellm_auto_compact_threshold: 90000
         vibe_api_timeout: 1234.0
@@ -608,6 +609,7 @@
               - vibe_test_litellm_config.providers | selectattr('name', 'eq', 'ollama') | list | length == 0
               - vibe_test_litellm_config.providers | selectattr('name', 'eq', 'lmstudio') | list | length == 0
               - (vibe_test_litellm_config.models | selectattr('alias', 'eq', vibe_litellm_model ~ ' (litellm)') | first).name == vibe_litellm_model
+              - (vibe_test_litellm_config.models | selectattr('alias', 'eq', vibe_litellm_model ~ ' (litellm)') | first).thinking == 'high'
               - (vibe_test_litellm_config.models | selectattr('alias', 'eq', vibe_litellm_model ~ ' (litellm)') | first).max_context_length == 131072
               - (vibe_test_litellm_config.models | selectattr('alias', 'eq', vibe_litellm_model ~ ' (litellm)') | first).auto_compact_threshold == 90000
               - vibe_test_litellm_config.models | selectattr('alias', 'eq', 'ollama') | list | length == 0
