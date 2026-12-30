@@ -4,7 +4,7 @@
 Reads the desired state as JSON on stdin:
   {"providers": [{"name": ...}, ...], "models": [{"alias": ...}, ...],
    "settings": {"api_timeout": 1800.0, ...},
-   "manage_providers": ["ollama", ...], "manage_models": ["ollama", ...]}
+   "manage_providers": ["litellm", ...], "manage_models": ["litellm", ...]}
 
 Providers are identified by "name", models by "alias". Managed elements missing
 from the desired state are removed; desired elements are added or updated, keeping

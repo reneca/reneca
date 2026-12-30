@@ -21,48 +21,29 @@
       providers: "{{ vibe_local_providers }}"
       models: "{{ vibe_local_models }}"
       settings: "{{ vibe_local_settings }}"
-      manage_providers: "{{ vibe_local_managed }}"
-      manage_models: "{{ vibe_local_managed }}"
+      manage_providers: "{{ vibe_local_managed_providers }}"
+      manage_models: "{{ vibe_local_managed_models }}"
   vars:
-    vibe_local_managed: ["ollama", "lmstudio", "litellm"]
-    vibe_ollama_host: "{{ ollama.host | default('') | regex_replace('/+$', '') }}"
-    vibe_lmstudio_host: "{{ lmstudio.host | default('') | regex_replace('/+$', '') }}"
+    # ollama/lmstudio stay in the managed lists so stale blocks from older
+    # versions are removed; only litellm is ever added.
+    vibe_local_managed_providers: ["ollama", "lmstudio", "litellm"]
+    vibe_local_managed_models: "{{ ['ollama', 'lmstudio', 'litellm', vibe_litellm_model ~ ' (litellm)'] }}"
     vibe_litellm_url: "{{ vibe_litellm_base_url | default('') | regex_replace('/+$', '') }}"
-    vibe_ollama_api_base: >-
-      {{ vibe_ollama_host if vibe_ollama_host == '' or vibe_ollama_host.endswith('/v1')
-         else vibe_ollama_host + '/v1' }}
-    vibe_lmstudio_api_base: >-
-      {{ vibe_lmstudio_host if vibe_lmstudio_host == '' or vibe_lmstudio_host.endswith('/v1')
-         else vibe_lmstudio_host + '/v1' }}
     vibe_litellm_api_base: >-
       {{ vibe_litellm_url if vibe_litellm_url == '' or vibe_litellm_url.endswith('/v1')
          else vibe_litellm_url + '/v1' }}
     vibe_local_providers: >-
-      {{ ([]
-          + ([{'name': 'litellm', 'api_base': vibe_litellm_api_base,
-               'api_key_env_var': vibe_litellm_api_key_env_var}]
-             if vibe_litellm_url != '' else [])
-          + ([{'name': 'ollama', 'api_base': vibe_ollama_api_base, 'api_key_env_var': ''}]
-             if ollama.host is defined and vibe_litellm_url == '' else [])
-          + ([{'name': 'lmstudio', 'api_base': vibe_lmstudio_api_base, 'api_key_env_var': ''}]
-             if lmstudio.host is defined and vibe_litellm_url == '' else [])) }}
+      {{ ([{'name': 'litellm', 'api_base': vibe_litellm_api_base,
+            'api_key_env_var': vibe_litellm_api_key_env_var}]
+          if vibe_litellm_url != '' else []) }}
     vibe_litellm_model_entry: >-
-      {{ {'name': vibe_litellm_model, 'provider': 'litellm', 'alias': 'litellm'}
+      {{ {'name': vibe_litellm_model, 'provider': 'litellm', 'alias': vibe_litellm_model ~ ' (litellm)'}
          | combine({'max_context_length': vibe_litellm_max_context_length}
                    if (vibe_litellm_max_context_length | default('')) else {})
          | combine({'auto_compact_threshold': vibe_litellm_auto_compact_threshold}
                    if (vibe_litellm_auto_compact_threshold | default('')) else {}) }}
-    vibe_ollama_model_entry: >-
-      {{ {'name': vibe_ollama_model, 'provider': 'ollama', 'alias': 'ollama'}
-         | combine({'max_context_length': vibe_ollama_max_context_length}
-                   if (vibe_ollama_max_context_length | default('')) else {}) }}
     vibe_local_models: >-
-      {{ ([]
-          + ([vibe_litellm_model_entry] if vibe_litellm_url != '' else [])
-          + ([vibe_ollama_model_entry]
-             if ollama.host is defined and vibe_litellm_url == '' else [])
-          + ([{'name': vibe_lmstudio_model, 'provider': 'lmstudio', 'alias': 'lmstudio'}]
-             if lmstudio.host is defined and vibe_litellm_url == '' else [])) }}
+      {{ [vibe_litellm_model_entry] if vibe_litellm_url != '' else [] }}
     vibe_api_settings: >-
       {{ {}
          | combine({'api_timeout': vibe_api_timeout}

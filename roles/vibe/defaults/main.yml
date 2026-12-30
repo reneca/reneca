@@ -19,23 +19,17 @@ vibe_grafana_mcp:
   command: uvx
   args:
     - mcp-grafana
-# Local models from the ollama/lmstudio roles: each defined host adds a provider
-# and a model aliased after it, selectable per session with /model. active_model is
-# never changed. The role owns the providers named ollama/lmstudio/litellm and the
-# models aliased the same, removed when their host or URL is gone.
-vibe_ollama_model: "mistral-5-nano:95b-a7b-mlx-bf16"
-vibe_lmstudio_model: "mistralai/mistral-5-nano-preview"
-# External LiteLLM gateway: when LITELLM_BASE_URL is set, its provider replaces the
-# direct ollama/lmstudio ones (external URL wins, like ANTHROPIC_BASE_URL for Claude).
+# LiteLLM gateway: when LITELLM_BASE_URL is set, its provider and model are managed,
+# selectable per session with /model; active_model is never changed. The role owns
+# the provider named litellm and the model aliased "<model> (litellm)". Stale
+# ollama/lmstudio providers and models and the legacy "litellm" alias are removed.
 # vibe_litellm_model names the model the gateway serves; vibe_litellm_api_key_env_var
 # names the environment variable holding the key ("" for no auth).
 vibe_litellm_base_url: "{{ lookup('ansible.builtin.env', 'LITELLM_BASE_URL', default='') }}"
 vibe_litellm_model: "mistral-5-nano"
 vibe_litellm_api_key_env_var: "LITELLM_API_KEY"
-# Context window declared on the managed nano models so Vibe stops guessing it
-# ("window_guessed" warning). 1048576 is the nemochonk.context_length reported by
-# `ollama show mistral-5-nano:95b-a7b-mlx-bf16`; set to 0 or "" to leave undeclared.
-vibe_ollama_max_context_length: 1048576
+# Context window declared on the managed litellm model so Vibe stops guessing it
+# ("window_guessed" warning); set to 0 or "" to leave undeclared.
 vibe_litellm_max_context_length: 1048576
 # Compaction threshold on the managed litellm model: Vibe compacts the conversation
 # at this many tokens. 400000 matches the threshold Mistral's catalog sets for
