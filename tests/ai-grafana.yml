@@ -1,0 +1,121 @@
+---
+- name: Test AI role Grafana token file
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create test folder
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: reneca-ai-grafana.
+      register: ai_test_folder
+
+    - name: Test Grafana token file scenarios
+      block:
+        - name: Define test paths without a token
+          ansible.builtin.set_fact:
+            ai_grafana_token: ""
+            ai_grafana_token_file: "{{ ai_test_folder.path }}/config/grafana/service-account-token"
+
+        - name: Apply without a token
+          ansible.builtin.include_tasks: ../roles/ai/tasks/grafana.yml
+
+        - name: Check token file and folder absence
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ ai_grafana_token_file }}"
+            - "{{ ai_grafana_token_file | dirname }}"
+          register: ai_test_absent
+
+        - name: Verify nothing is created without a token
+          ansible.builtin.assert:
+            that:
+              - not ai_test_absent.results[0].stat.exists
+              - not ai_test_absent.results[1].stat.exists
+
+        - name: Set a token
+          ansible.builtin.set_fact:
+            ai_grafana_token: secret-token
+
+        - name: Apply with a token
+          ansible.builtin.include_tasks: ../roles/ai/tasks/grafana.yml
+
+        - name: Read the token file
+          ansible.builtin.slurp:
+            src: "{{ ai_grafana_token_file }}"
+          register: ai_test_token_result
+
+        - name: Check token file and folder modes
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ ai_grafana_token_file }}"
+            - "{{ ai_grafana_token_file | dirname }}"
+          register: ai_test_modes
+
+        - name: Verify the token file content and modes
+          ansible.builtin.assert:
+            that:
+              - (ai_test_token_result.content | b64decode) == 'secret-token'
+              - ai_test_modes.results[0].stat.mode == '0600'
+              - ai_test_modes.results[1].stat.mode == '0700'
+
+        - name: Check the token file before an identical apply
+          ansible.builtin.stat:
+            path: "{{ ai_grafana_token_file }}"
+          register: ai_test_before
+
+        - name: Apply identical token again
+          ansible.builtin.include_tasks: ../roles/ai/tasks/grafana.yml
+
+        - name: Check the token file after an identical apply
+          ansible.builtin.stat:
+            path: "{{ ai_grafana_token_file }}"
+          register: ai_test_after
+
+        - name: Verify the token file apply is idempotent
+          ansible.builtin.assert:
+            that:
+              - ai_test_after.stat.mtime == ai_test_before.stat.mtime
+              - ai_test_after.stat.checksum == ai_test_before.stat.checksum
+
+        - name: Rotate the token
+          ansible.builtin.set_fact:
+            ai_grafana_token: rotated-token
+
+        - name: Apply with a rotated token
+          ansible.builtin.include_tasks: ../roles/ai/tasks/grafana.yml
+
+        - name: Read the rotated token file
+          ansible.builtin.slurp:
+            src: "{{ ai_grafana_token_file }}"
+          register: ai_test_rotated
+
+        - name: Verify the token file is updated
+          ansible.builtin.assert:
+            that:
+              - (ai_test_rotated.content | b64decode) == 'rotated-token'
+
+        - name: Remove the token
+          ansible.builtin.set_fact:
+            ai_grafana_token: ""
+
+        - name: Apply without a token again
+          ansible.builtin.include_tasks: ../roles/ai/tasks/grafana.yml
+
+        - name: Read the token file after token removal
+          ansible.builtin.slurp:
+            src: "{{ ai_grafana_token_file }}"
+          register: ai_test_kept
+
+        - name: Verify the token file is left untouched without a token
+          ansible.builtin.assert:
+            that:
+              - ai_test_kept.content == ai_test_rotated.content
+      always:
+        - name: Remove test folder
+          ansible.builtin.file:
+            path: "{{ ai_test_folder.path }}"
+            state: absent
+...

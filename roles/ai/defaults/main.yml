@@ -7,4 +7,12 @@ ai_instruction_files:
   - "{{ lookup('ansible.builtin.env', 'VIBE_HOME') | default(ansible_facts['env']['HOME'] + '/.vibe', true) }}/AGENTS.md"
 # Grafana MCP usage instructions, added when the Grafana MCP is configured (GRAFANA_URL set).
 ai_grafana_mcp: "{{ lookup('ansible.builtin.env', 'GRAFANA_URL', default='') != '' }}"
+# Grafana service account token, set per platform in the environment running the
+# playbook. Written to ai_grafana_token_file when set, left unmanaged otherwise.
+ai_grafana_token: "{{ lookup('ansible.builtin.env', 'GRAFANA_SERVICE_ACCOUNT_TOKEN', default='') }}"
+# Token file for MCP clients that cannot inherit the environment (the MCP SDK
+# passes only a whitelist of variables to stdio servers). The path derives from
+# HOME, so macOS and WSL each get their own file. Consumed by the vibe role
+# Grafana MCP server env.
+ai_grafana_token_file: "{{ ansible_facts['env']['HOME'] }}/.config/grafana/service-account-token"
 ...

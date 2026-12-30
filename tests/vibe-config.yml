@@ -29,6 +29,9 @@
           command: uvx
           args:
             - mcp-grafana
+          env:
+            GRAFANA_URL: https://grafana.example.test/
+            GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE: "{{ vibe_test_folder.path }}/grafana-service-account-token"
         vibe_local_models_helper_src: "{{ playbook_dir }}/../roles/vibe/files/vibe-local-models.py"
         vibe_litellm_base_url: ""
         vibe_litellm_model: test/litellm-model
@@ -223,14 +226,12 @@
               {{ vibe_test_grafana_result.content | b64decode | community.general.from_toml }}
           when: vibe_test_bin != ''
 
-        - name: Verify environment inheritance replaces the inline token
+        - name: Verify explicit env replaces the inline token
           ansible.builtin.assert:
             that:
               - >-
-                vibe_test_grafana_config.mcp_servers[0] == {
-                  'name': 'grafana', 'transport': 'stdio',
-                  'command': 'uvx', 'args': ['mcp-grafana'],
-                }
+                vibe_test_grafana_config.mcp_servers[0]
+                == ({'name': 'grafana'} | combine(vibe_grafana_mcp))
               - vibe_test_grafana_config.active_model == 'mistral-5-0-flash'
               - "'secret-token' not in (vibe_test_grafana_result.content | b64decode)"
           when: vibe_test_bin != ''

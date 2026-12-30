@@ -34,7 +34,10 @@
          + ['--transport', vibe_grafana_mcp.transport]
          + (['--command', vibe_grafana_mcp.command] if vibe_grafana_mcp.command is defined else [])
          + (vibe_grafana_mcp.args | default([])
-            | map('regex_replace', '^(.*)$', '--arg=\1') | list) }}
+            | map('regex_replace', '^(.*)$', '--arg=\1') | list)
+         + ((vibe_grafana_mcp.env | default({})).items() | list
+            | map('join', '=')
+            | map('regex_replace', '^(.*)$', '--env=\1') | list) }}
   environment:
     VIBE_HOME: "{{ vibe_home }}"
   changed_when: true

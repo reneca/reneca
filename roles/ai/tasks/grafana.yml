@@ -1,0 +1,17 @@
+---
+- name: Create Grafana service account token file
+  when: ai_grafana_token != ''
+  block:
+    - name: Ensure Grafana configuration folder exists
+      ansible.builtin.file:
+        path: "{{ ai_grafana_token_file | dirname }}"
+        state: directory
+        mode: "0700"
+
+    - name: Write Grafana service account token
+      ansible.builtin.copy:
+        content: "{{ ai_grafana_token }}"
+        dest: "{{ ai_grafana_token_file }}"
+        mode: "0600"
+      no_log: true
+...

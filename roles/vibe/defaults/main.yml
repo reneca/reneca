@@ -13,12 +13,18 @@ vibe_bin_paths:
 # Environment gate, overridable in tests.
 vibe_grafana_url: "{{ lookup('ansible.builtin.env', 'GRAFANA_URL', default='') }}"
 # Grafana MCP server (user configuration), configured when GRAFANA_URL is set.
-# GRAFANA_URL and GRAFANA_SERVICE_ACCOUNT_TOKEN are inherited from the Vibe environment.
+# The MCP SDK passes only a whitelist of variables (HOME, PATH, SHELL, ...) to
+# stdio servers, so the Grafana URL and token file are set explicitly in the
+# server env. ai_grafana_token_file comes from the ai role, which creates the
+# file when GRAFANA_SERVICE_ACCOUNT_TOKEN is set.
 vibe_grafana_mcp:
   transport: stdio
   command: uvx
   args:
     - mcp-grafana
+  env:
+    GRAFANA_URL: "{{ vibe_grafana_url }}"
+    GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE: "{{ ai_grafana_token_file }}"
 # LiteLLM gateway: when LITELLM_BASE_URL is set, its provider and model are managed,
 # selectable per session with /model; active_model is never changed. The role owns
 # the provider named litellm and the model aliased "<model> (litellm)". Stale

@@ -14,4 +14,7 @@
   loop_control:
     label: "{{ item.item }}"
   when: item.stat.exists
+
+- name: Configure Grafana service account token file
+  ansible.builtin.include_tasks: grafana.yml
 ...

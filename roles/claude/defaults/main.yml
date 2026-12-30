@@ -4,12 +4,18 @@ claude_code_hooks_port: 27461
 # Timeout of the request hook permission, in seconds: above the permission_timeout (30 s) and service_timeout (35 s)
 claude_code_hooks_timeout: 40
 # Grafana MCP server (user scope), configured when GRAFANA_URL is set.
-# GRAFANA_URL and GRAFANA_SERVICE_ACCOUNT_TOKEN are inherited from the Claude Code environment.
+# The URL and token file are set explicitly in the server env, so the server
+# works whatever environment Claude Code is launched from. ai_grafana_token_file
+# comes from the ai role, which creates the file when GRAFANA_SERVICE_ACCOUNT_TOKEN
+# is set; Claude Code and Vibe share it.
 claude_code_grafana_mcp:
   type: stdio
   command: uvx
   args:
     - mcp-grafana
+  env:
+    GRAFANA_URL: "{{ lookup('ansible.builtin.env', 'GRAFANA_URL', default='') }}"
+    GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE: "{{ ai_grafana_token_file }}"
 # Read-only Grafana MCP tools allowed without prompt. Write tools keep asking for permission.
 claude_code_grafana_mcp_read_tools:
   - alerting_manage_routing
